@@ -1,0 +1,48 @@
+name: convert
+run-name: convert ${{ inputs.id }}
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: job id
+        required: true
+        type: string
+      res:
+        description: HD resolution
+        required: false
+        default: '512'
+        type: string
+permissions:
+  contents: read
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q -r engine-requirements.txt
+      - name: Convert
+        env:
+          RES: ${{ inputs.res }}
+        run: |
+          case "$RES" in 512|1024) ;; *) echo "Invalid resolution" > error.txt; exit 1;; esac
+          SRC=$(ls a/*.iff | head -n1)
+          if ! .venv/bin/python core/engine.py --src "$SRC" --dst b/target.iff "$RES" > engine.log 2>&1; then
+            tail -n 40 engine.log
+            tail -n 3 engine.log | cut -c1-300 > error.txt
+            exit 1
+          fi
+          tail -n 5 engine.log
+          (cd RESULTS && zip -qr ../result.zip .)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result
+          path: |
+            result.zip
+            error.txt
+          retention-days: 1
+          if-no-files-found: ignore

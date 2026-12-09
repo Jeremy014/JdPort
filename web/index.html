@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Port</title>
+<style>
+:root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--tx:#e8eaf0;--mut:#8b93a5;--acc:#4f8cff;--ok:#2ecc71;--err:#ff5d5d}
+@media (prefers-color-scheme:light){:root{--bg:#f3f5f9;--card:#fff;--line:#d9dee8;--tx:#1a1d24;--mut:#667085;--acc:#2563eb;--ok:#16a34a;--err:#dc2626}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{min-height:100%}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;justify-content:center;padding:calc(16px + env(safe-area-inset-top,0px)) 16px calc(16px + env(safe-area-inset-bottom,0px))}
+.card{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:14px}
+button{font:inherit;font-weight:600;border-radius:12px;padding:14px;border:1px solid var(--line);background:transparent;color:var(--tx);cursor:pointer;width:100%}
+button:disabled{opacity:.45;cursor:not-allowed}
+input[type=text]{font:inherit;width:100%;padding:13px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--tx);text-align:center}
+.pick{display:flex;flex-direction:column;gap:6px}
+.name{font-size:13px;color:var(--mut);text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.seg{display:flex;gap:10px}
+.seg button.sel{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc);color:var(--acc)}
+.rows{display:flex;flex-direction:column;gap:10px}
+.rows:empty{display:none}
+.rhead{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+.rname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mut)}
+.rst{font-weight:700;white-space:nowrap}.rst.ok{color:var(--ok)}.rst.err{color:var(--err)}
+.bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin-top:4px;visibility:hidden}
+.bar.on{visibility:visible}
+.bar i{display:block;height:100%;width:0;background:var(--acc);border-radius:99px;transition:width .45s ease,background .2s}
+.bar.err i{background:var(--err)}.bar.ok i{background:var(--ok)}
+.rerr{font-size:12px;color:var(--err);margin-top:3px;word-break:break-word}
+.msg{text-align:center;font-weight:700;min-height:1.4em}
+.msg.ok{color:var(--ok)}.msg.err{color:var(--err)}
+.devid{text-align:center;font:700 22px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:1px;user-select:all;padding:12px;border:1px dashed var(--line);border-radius:12px}
+.hint{font-size:13px;color:var(--mut);text-align:center;margin:0}
+input[type=file]{display:none}
+</style>
+</head>
+<body>
+<main class="card" id="act" hidden>
+  <p class="hint">Activation required. Send this Device ID to the owner, then enter the key you receive.</p>
+  <div class="devid" id="devid"></div>
+  <button id="copy">Copy Device ID</button>
+  <input type="text" id="key" placeholder="Activation Key" autocomplete="off" autocapitalize="characters">
+  <button class="pri" id="act-go">Activate</button>
+  <div class="msg" id="amsg"></div>
+</main>
+<main class="card" id="main" hidden>
+  <div class="pick"><button id="b-src">Select 2K14 IFF</button><div class="name" id="n-src">No file selected (max 10)</div><input type="file" id="f-src" accept=".iff,.IFF" multiple></div>
+  <div class="pick"><button id="b-dst">Select 2K20 IFF</button><div class="name" id="n-dst">No file selected</div><input type="file" id="f-dst" accept=".iff,.IFF"></div>
+  <div class="seg"><button id="r512" class="sel">512</button><button id="r1024">1024</button></div>
+  <button class="pri" id="go" disabled>Convert</button>
+  <div class="rows" id="rows"></div>
+  <div class="msg" id="msg"></div>
+</main>
+<script>
+const MSG = { ok: 'Successful ✓', err: 'Error ✓' };
+const MAX = 10;
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const files = { src: [], dst: null };
+let rows = [], dev = '', key = '', res = '512';
+
+function newId() {
+  const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', b = crypto.getRandomValues(new Uint8Array(12));
+  let s = ''; for (const x of b) s += a[x % a.length];
+  return s.match(/.{4}/g).join('-');
+}
+try { dev = localStorage.getItem('pd') || ''; if (!dev) { dev = newId(); localStorage.setItem('pd', dev); } key = localStorage.getItem('pk') || ''; }
+catch (e) { dev = dev || newId(); }
+$('devid').textContent = dev;
+
+async function check() {
+  if (!key) return false;
+  try {
+    const r = await fetch('/api/activate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: dev, key }) });
+    return !!(await r.json()).ok;
+  } catch (e) { return false; }
+}
+function show(ok) { $('act').hidden = ok; $('main').hidden = !ok; }
+function dropKey() { key = ''; try { localStorage.removeItem('pk'); } catch (e) {} }
+
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText(dev); $('copy').textContent = 'Copied ✓'; } catch (e) {} };
+$('act-go').onclick = async () => {
+  key = $('key').value.trim(); $('amsg').textContent = '';
+  if (await check()) { try { localStorage.setItem('pk', key); } catch (e) {} show(true); }
+  else { dropKey(); $('amsg').textContent = MSG.err; $('amsg').className = 'msg err'; }
+};
+check().then(show);
+
+function pickRes(v) { res = v; $('r512').classList.toggle('sel', v === '512'); $('r1024').classList.toggle('sel', v === '1024'); }
+$('r512').onclick = () => pickRes('512');
+$('r1024').onclick = () => pickRes('1024');
+function lock(on) { ['b-src', 'b-dst', 'r512', 'r1024'].forEach(i => $(i).disabled = on); $('go').disabled = on || !(files.src.length && files.dst); }
+function resetMsg() { $('msg').textContent = ''; $('msg').className = 'msg'; }
+function resetRows() { rows.forEach(r => { r.bar.className = 'bar'; r.fill.style.width = '0'; r.st.textContent = ''; r.st.className = 'rst'; r.er.textContent = ''; }); resetMsg(); }
+
+function drawRows() {
+  const box = $('rows'); box.textContent = ''; rows = [];
+  files.src.forEach(f => {
+    const row = document.createElement('div');
+    const head = document.createElement('div'); head.className = 'rhead';
+    const nm = document.createElement('span'); nm.className = 'rname'; nm.textContent = f.name;
+    const st = document.createElement('span'); st.className = 'rst';
+    head.append(nm, st);
+    const bar = document.createElement('div'); bar.className = 'bar';
+    const fill = document.createElement('i'); bar.append(fill);
+    const er = document.createElement('div'); er.className = 'rerr';
+    row.append(head, bar, er); box.append(row);
+    rows.push({ st, bar, fill, er });
+  });
+}
+
+$('b-src').onclick = () => $('f-src').click();
+$('b-dst').onclick = () => $('f-dst').click();
+$('f-src').onchange = e => {
+  const all = Array.from(e.target.files), seen = new Set(), list = [];
+  e.target.value = '';
+  for (const f of all) {
+    if (!/\.iff$/i.test(f.name)) continue;
+    const k = f.name.replace(/\.iff$/i, '').toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k); list.push(f);
+    if (list.length === MAX) break;
+  }
+  files.src = list;
+  $('n-src').textContent = list.length ? list.length + (list.length === 1 ? ' file selected' : ' files selected') + (all.length > MAX ? ' (max 10)' : '') : 'No file selected (max 10)';
+  drawRows(); resetMsg(); lock(false);
+};
+$('f-dst').onchange = e => {
+  files.dst = e.target.files[0] || null; e.target.value = '';
+  $('n-dst').textContent = files.dst ? files.dst.name : 'No file selected';
+  resetRows(); lock(false);
+};
+
+async function runOne(f, row) {
+  let cur = 0;
+  const set = v => { cur = Math.max(cur, v); row.fill.style.width = cur + '%'; };
+  row.bar.classList.add('on'); set(2);
+  try {
+    const fd = new FormData();
+    fd.append('src', f); fd.append('dst', files.dst); fd.append('device', dev); fd.append('key', key); fd.append('res', res);
+    const r = await fetch('/api/convert', { method: 'POST', body: fd });
+    if (r.status === 403) return { forbidden: true };
+    if (!r.ok) { row.er.textContent = r.status === 503 ? 'Server busy, try again' : 'Invalid file or request'; throw 0; }
+    const { id } = await r.json();
+    let fails = 0;
+    for (;;) {
+      await sleep(900);
+      let s;
+      try { s = await (await fetch('/api/status/' + id)).json(); fails = 0; }
+      catch (e) { if (++fails > 6) throw 0; continue; }
+      if (s.state === 'error') { row.er.textContent = s.err || ''; throw 0; }
+      set(s.pct);
+      if (s.state === 'done') break;
+    }
+    set(100); row.bar.classList.add('ok'); row.st.textContent = '✓'; row.st.className = 'rst ok';
+    return { id };
+  } catch (e) {
+    if (!row.er.textContent && e !== 0) row.er.textContent = 'Network error';
+    row.bar.classList.add('err'); row.st.textContent = MSG.err; row.st.className = 'rst err';
+    return {};
+  }
+}
+
+$('go').onclick = async () => {
+  resetRows(); lock(true);
+  const res = await Promise.all(files.src.map((f, i) => runOne(f, rows[i])));
+  if (res.some(r => r.forbidden)) {
+    dropKey(); resetRows(); show(false);
+    $('amsg').textContent = MSG.err; $('amsg').className = 'msg err';
+    lock(false); return;
+  }
+  const ids = res.filter(r => r.id).map(r => r.id);
+  const bad = res.length - ids.length;
+  $('msg').textContent = bad ? MSG.err : MSG.ok; $('msg').className = 'msg ' + (bad ? 'err' : 'ok');
+  if (ids.length) {
+    await sleep(500);
+    const a = document.createElement('a');
+    a.href = '/api/zip?ids=' + ids.join(','); a.download = '';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  lock(false);
+};
+</script>
+</body>
+</html>
